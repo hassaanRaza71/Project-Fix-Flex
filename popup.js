@@ -1,27 +1,48 @@
-document.addEventListener("DOMContentLoaded", () => {
-  chrome.storage.local.get(["latestGPAData"], (data) => {
-    const container = document.getElementById("content");
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
 
-    if (!data.latestGPAData) {
-      container.innerHTML =
-        "<p>No data yet. Open your portal's marks page first.</p>";
+document.addEventListener("DOMContentLoaded", () => {
+  chrome.storage.local.get(["latestGPAData", "lastUpdated"], (data) => {
+    const container = document.getElementById("content");
+    container.textContent = "";
+
+    const result = data.latestGPAData;
+    if (!result) {
+      container.appendChild(el("p", "", "No data yet. Open your portal's Marks page first."));
       return;
     }
 
-    const result = data.latestGPAData;
+    const sgpa = el("div", "sgpa");
+    sgpa.appendChild(el("div", "sgpa-label", result.semesterName || "Semester GPA"));
+    sgpa.appendChild(el("div", "sgpa-value", `SGPA ${result.semesterGPA}`));
+    container.appendChild(sgpa);
 
-    let html = `<h2>GPA Summary</h2>`;
-    html += `<p>SGPA: <strong>${result.semesterGPA}</strong></p>`;
-
-    result.courseResults.forEach(c => {
-      html += `
-        <div>
-          ${c.course}: ${c.percentage}% (${c.letter})
-          GPA ${c.gpa}
-        </div>
-      `;
+    (result.courseResults || []).forEach(c => {
+      const row = el("div", "course-row");
+      row.appendChild(el("span", "course-code", c.course));
+      if (c.noMarks) {
+        row.appendChild(el("span", "course-stats muted", "No marks yet"));
+      } else {
+        const tag = c.nonCredit ? " · NC" : "";
+        row.appendChild(el("span", "course-stats", `${c.percentage}% · ${c.letter} · ${c.gpa}${tag}`));
+      }
+      container.appendChild(row);
     });
 
-    container.innerHTML = html;
+    if (data.lastUpdated) {
+      const when = new Date(data.lastUpdated);
+      container.appendChild(el("div", "updated", `Updated ${when.toLocaleString()}`));
+    }
+  });
+
+  document.getElementById("resync").addEventListener("click", (e) => {
+    chrome.storage.local.set({ creditsLastSynced: 0 }, () => {
+      e.target.textContent = "Will re-sync when you reload the Marks page";
+      e.target.disabled = true;
+    });
   });
 });

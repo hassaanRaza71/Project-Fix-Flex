@@ -1,157 +1,202 @@
-console.log("GPA Extension Loaded");
-function percentageToGPA(pct) {
-  if (pct >= 85.51) return 4.00;
-  if (pct >= 81.51) return 3.67;
-  if (pct >= 77.51) return 3.33;
-  if (pct >= 73.51) return 3.00;
-  if (pct >= 69.51) return 2.67;
-  if (pct >= 65.51) return 2.33;
-  if (pct >= 61.51) return 2.00;
-  if (pct >= 57.51) return 1.67;
-  if (pct >= 53.51) return 1.33;
-  if (pct >= 49.51) return 1.00;
-  return 0.00;
-}
+// Fix the Flex - live GPA on the FlexStudent "Student Marks" page.
 
-const letterGradeBands = [
-    { min: 89.51, letter: "A+"  },
-  { min: 85.51, letter: "A"  },
-  { min: 81.51, letter: "A-" },
-  { min: 77.51, letter: "B+" },
-  { min: 73.51, letter: "B"  },
-  { min: 69.51, letter: "B-" },
-  { min: 65.51, letter: "C+" },
-  { min: 61.51, letter: "C"  },
-  { min: 57.51, letter: "C-" },
-  { min: 53.51, letter: "D+" },
-  { min: 49.51, letter: "D"  },
-  { min: 0,  letter: "F"  }
+// ---------------------------------------------------------------------------
+// Grading scale (FAST absolute grading; thresholds account for rounding)
+// ---------------------------------------------------------------------------
+
+const GRADE_BANDS = [
+  { min: 89.51, letter: "A+", gpa: 4.00 },
+  { min: 85.51, letter: "A",  gpa: 4.00 },
+  { min: 81.51, letter: "A-", gpa: 3.67 },
+  { min: 77.51, letter: "B+", gpa: 3.33 },
+  { min: 73.51, letter: "B",  gpa: 3.00 },
+  { min: 69.51, letter: "B-", gpa: 2.67 },
+  { min: 65.51, letter: "C+", gpa: 2.33 },
+  { min: 61.51, letter: "C",  gpa: 2.00 },
+  { min: 57.51, letter: "C-", gpa: 1.67 },
+  { min: 53.51, letter: "D+", gpa: 1.33 },
+  { min: 49.51, letter: "D",  gpa: 1.00 },
+  { min: 0,     letter: "F",  gpa: 0.00 }
 ];
 
+function gradeFor(pct) {
+  return GRADE_BANDS.find(b => pct >= b.min) || GRADE_BANDS[GRADE_BANDS.length - 1];
+}
+
+function percentageToGPA(pct) {
+  return gradeFor(pct).gpa;
+}
+
 function percentageToLetter(pct) {
-  for (const band of letterGradeBands) {
-    if (pct >= band.min) return band.letter;
-  }
-  return "F";
+  return gradeFor(pct).letter;
 }
 
 const DEFAULT_CREDIT = 3;
+const EPS = 1e-6;
 
 function isLabCourse(courseCode) {
-  // Check if course code has L as the 2nd character (e.g., CL002)
+  // Lab courses have L as the 2nd character (e.g. CL2001, EL2003)
   return courseCode.length > 1 && courseCode[1] === "L";
+}
+
+function num(text) {
+  if (text === null || text === undefined) return null;
+  const n = parseFloat(String(text).trim());
+  return isNaN(n) ? null : n;
+}
+
+// In Firefox, a content script's own fetch() runs with the extension's
+// principal; content.fetch() behaves like a request from the page itself.
+function pageFetch(url, options) {
+  /* global content */
+  if (typeof content !== "undefined" && content && typeof content.fetch === "function") {
+    return content.fetch(url, options);
+  }
+  return fetch(url, options);
+}
+
+// ---------------------------------------------------------------------------
+// Scraping
+// ---------------------------------------------------------------------------
+
+// Heading text without the badge this extension appends to it.
+function courseHeadingText(heading) {
+  const clone = heading.cloneNode(true);
+  clone.querySelectorAll(".live-gpa-badge").forEach(el => el.remove());
+  return clone.textContent.trim();
+}
+
+function isGrandTotalTable(table) {
+  return !!table.closest('[id$="Grand_Total_Marks"]');
+}
+
+/**
+ * Parses one assessment section table (Assignment, Quiz, Sessional-I, ...).
+ * Returns { obtained, total, classAvg } in weightage units, or null if
+ * nothing in the section is graded yet.
+ *
+ * The Total row may live in <tbody> or <tfoot> (CL lab tables use tfoot).
+ */
+function parseSection(table) {
+  const rows = Array.from(table.querySelectorAll("tr.calculationrow"));
+  if (rows.length === 0) return null;
+
+  const totalRow = table.querySelector('tr[class*="totalColumn_"]');
+  const sectionWeight = num(totalRow?.querySelector(".totalColweightage")?.textContent);
+  const sectionObtained = num(totalRow?.querySelector(".totalColObtMarks")?.textContent);
+
+  let allRowsWeight = 0;
+  let hasUngraded = false;
+  const graded = [];
+
+  rows.forEach(row => {
+    const weight = num(row.querySelector(".weightage")?.textContent);
+    const outOf = num(row.querySelector(".GrandTotal")?.textContent);
+    const obtText = (row.querySelector(".ObtMarks")?.textContent || "").trim();
+    const obtained = num(obtText);
+    const avg = num(row.querySelector(".AverageMarks")?.textContent);
+
+    if (weight !== null) allRowsWeight += weight;
+
+    if (obtained === null || weight === null || !outOf) {
+      if (obtText === "-" || obtText === "") hasUngraded = true;
+      return;
+    }
+
+    graded.push({
+      weight,
+      pct: obtained / outOf,
+      avgPct: avg !== null ? avg / outOf : null
+    });
+  });
+
+  if (graded.length === 0) return null;
+
+  let obtained;
+  let total;
+  let used = graded;
+
+  if (!hasUngraded && sectionWeight !== null && sectionObtained !== null) {
+    // Everything is graded: trust the portal's Total row (it already
+    // applies best-N / drop-lowest rules).
+    obtained = sectionObtained;
+    total = sectionWeight;
+  } else {
+    // Partially graded. If the section uses best-N (sum of row weights
+    // exceeds the section weight), only keep the best rows that fit.
+    if (sectionWeight !== null && allRowsWeight > sectionWeight + EPS) {
+      const sorted = [...graded].sort((a, b) => b.pct - a.pct);
+      used = [];
+      let acc = 0;
+      sorted.forEach(r => {
+        if (acc + r.weight <= sectionWeight + EPS) {
+          used.push(r);
+          acc += r.weight;
+        }
+      });
+    }
+    obtained = used.reduce((s, r) => s + r.pct * r.weight, 0);
+    total = used.reduce((s, r) => s + r.weight, 0);
+  }
+
+  // Class average over the same graded items, scaled to the section's
+  // counted weight when best-N drops some of them.
+  let classAvg = null;
+  const withAvg = graded.filter(r => r.avgPct !== null);
+  if (withAvg.length > 0) {
+    const avgWeight = withAvg.reduce((s, r) => s + r.weight, 0);
+    const avgSum = withAvg.reduce((s, r) => s + r.avgPct * r.weight, 0);
+    classAvg = avgWeight > total + EPS && avgWeight > 0
+      ? avgSum * (total / avgWeight)
+      : avgSum;
+  }
+
+  return { obtained, total, classAvg, totalRow };
 }
 
 function scrapeMarks() {
   const results = {};
-  const courseTabs = document.querySelectorAll(".tab-pane");
 
-  courseTabs.forEach(tab => {
-    const courseCode = tab.id.trim();
+  document.querySelectorAll(".tab-content > .tab-pane").forEach(tab => {
+    const courseCode = (tab.id || "").trim();
     if (!courseCode) return;
 
     const heading = tab.querySelector("h5");
-    const fullName = heading
-      ? heading.textContent.trim()
-      : courseCode;
+    const fullName = heading ? courseHeadingText(heading) : courseCode;
 
-    results[courseCode] = {
+    const course = {
       course: courseCode,
       fullName,
       obtained: 0,
-      total: 0
+      total: 0,
+      classAvg: 0,
+      classAvgTotal: 0,
+      sections: []
     };
 
-    // Find all assessment sections in the course
-    const assessmentTables = tab.querySelectorAll("tbody");
+    tab.querySelectorAll("table.sum_table").forEach(table => {
+      if (isGrandTotalTable(table)) return;
+      const section = parseSection(table);
+      if (!section) return;
 
-    assessmentTables.forEach(tbody => {
-      // Check if this is a Final assessment
-      const collapseParent = tbody.closest(".collapse");
-      const isFinal = collapseParent && collapseParent.id && collapseParent.id.includes("Final");
-
-      // FAST already calculates Best-N logic in total rows
-      const totalObtCell = tbody.querySelector(".totalColObtMarks");
-      const totalWeightCell = tbody.querySelector(".totalColweightage");
-
-      const hasUngradedRows = Array.from(
-  tbody.querySelectorAll(".ObtMarks")
-).some(cell => cell.textContent.trim() === "-");
-
-// If this is a Final table and it's empty, skip it
-if (isFinal && (!totalObtCell || !totalObtCell.textContent.trim())) {
-  return;
-}
-
-if (
-  totalObtCell &&
-  totalWeightCell &&
-  !hasUngradedRows
-) {
-  const obtainedText = totalObtCell.textContent.trim();
-  const weightageText = totalWeightCell.textContent.trim();
-
-  const obtained = parseFloat(obtainedText);
-  const weightage = parseFloat(weightageText);
-
-  if (!isNaN(obtained) && !isNaN(weightage)) {
-    results[courseCode].obtained += obtained;
-    results[courseCode].total += weightage;
-  }
-
-  return;
-}
-
-      // Fallback for sections that do not have total rows
-      const rows = tbody.querySelectorAll("tr.calculationrow");
-
-      rows.forEach(row => {
-
-        const obtainedCell = row.querySelector(".ObtMarks");
-        const grandTotalCell = row.querySelector(".GrandTotal");
-        const weightageCell = row.querySelector(".weightage");
-
-        if (!obtainedCell || !grandTotalCell || !weightageCell)
-          return;
-
-        const obtainedText =
-          obtainedCell.textContent.trim();
-
-        const grandTotalText =
-          grandTotalCell.textContent.trim();
-
-        const weightageText =
-          weightageCell.textContent.trim();
-
-        if (
-          obtainedText === "-" ||
-          grandTotalText === "-" ||
-          obtainedText === ""
-        ) {
-          return;
-        }
-
-        const obtainedRaw =
-          parseFloat(obtainedText) || 0;
-
-        const grandTotalRaw =
-          parseFloat(grandTotalText) || 1;
-
-        const weightage =
-          parseFloat(weightageText) || 0;
-
-        const weightedObtained =
-          (obtainedRaw / grandTotalRaw) *
-          weightage;
-
-        results[courseCode].obtained += weightedObtained;
-        results[courseCode].total += weightage;
-      });
+      course.obtained += section.obtained;
+      course.total += section.total;
+      if (section.classAvg !== null) {
+        course.classAvg += section.classAvg;
+        course.classAvgTotal += section.total;
+      }
+      course.sections.push(section);
     });
+
+    results[courseCode] = course;
   });
 
   return results;
 }
+
+// ---------------------------------------------------------------------------
+// GPA
+// ---------------------------------------------------------------------------
 
 function calculateGPA(marksData, creditsMap, nonCreditCourses) {
   const courseResults = [];
@@ -160,46 +205,48 @@ function calculateGPA(marksData, creditsMap, nonCreditCourses) {
   const nonCreditSet = new Set(nonCreditCourses || []);
 
   for (const [course, data] of Object.entries(marksData)) {
-    if (data.total === 0) {
-      courseResults.push({
-        course,
-        fullName: data.fullName,
-        noMarks: true
-      });
+    const credits = creditsMap[course] ?? (isLabCourse(course) ? 1 : DEFAULT_CREDIT);
+    const isNonCredit = nonCreditSet.has(course);
+
+    if (data.total <= 0) {
+      courseResults.push({ course, fullName: data.fullName, credits, nonCredit: isNonCredit, noMarks: true });
       continue;
     }
 
     const percentage = (data.obtained / data.total) * 100;
-    const gpa = percentageToGPA(percentage);
-    const letter = percentageToLetter(percentage);
-    const credits = creditsMap[course] ?? (isLabCourse(course) ? 1 : DEFAULT_CREDIT);
-    const isNonCredit = nonCreditSet.has(course);
-
-    console.log(`Course: ${course}, isLab: ${isLabCourse(course)}, credits: ${credits}, nonCredit: ${isNonCredit}`);
+    const grade = gradeFor(percentage);
+    const classAvgPct = data.classAvgTotal > 0
+      ? (data.classAvg / data.classAvgTotal) * 100
+      : null;
 
     courseResults.push({
-    course,
-    fullName: data.fullName,
+      course,
+      fullName: data.fullName,
       obtained: data.obtained.toFixed(2),
       total: data.total.toFixed(2),
       percentage: percentage.toFixed(2),
-      gpa: gpa.toFixed(2),
-      letter,
+      classAvg: data.classAvgTotal > 0 ? data.classAvg.toFixed(2) : null,
+      classAvgPct: classAvgPct !== null ? classAvgPct.toFixed(2) : null,
+      gpa: grade.gpa.toFixed(2),
+      letter: grade.letter,
       credits,
       nonCredit: isNonCredit
     });
 
-    // Non-credit courses (e.g. Pass/Fail) never count toward semester GPA,
-    // regardless of whether marks happen to be recorded for them.
-    if (!isNonCredit) {
-      totalWeightedGPA += gpa * credits;
+    // Non-credit courses (e.g. Pass/Fail) never count toward semester GPA.
+    if (!isNonCredit && credits > 0) {
+      totalWeightedGPA += grade.gpa * credits;
       totalCredits += credits;
     }
   }
 
   const semesterGPA = totalCredits > 0 ? (totalWeightedGPA / totalCredits).toFixed(2) : "N/A";
-  return { courseResults, semesterGPA };
+  return { courseResults, semesterGPA, totalCredits };
 }
+
+// ---------------------------------------------------------------------------
+// Floating widget
+// ---------------------------------------------------------------------------
 
 const WIDGET_STATE_KEY = "gpaWidgetUI";
 const DEFAULT_WIDGET_STATE = { left: null, top: null, collapsed: false, closed: false };
@@ -212,11 +259,11 @@ function saveWidgetState(partial) {
 }
 
 function showReopenChip() {
-  let chip = document.getElementById("gpa-reopen-chip");
-  if (chip) return;
+  if (document.getElementById("gpa-reopen-chip")) return;
 
-  chip = document.createElement("button");
+  const chip = document.createElement("button");
   chip.id = "gpa-reopen-chip";
+  chip.type = "button";
   chip.title = "Show Live GPA";
   chip.textContent = "📊";
   document.body.appendChild(chip);
@@ -225,73 +272,136 @@ function showReopenChip() {
     chip.remove();
     saveWidgetState({ closed: false });
     const widget = document.getElementById("gpa-extension-widget");
-    if (widget) widget.style.display = "block";
+    if (widget) {
+      widget.style.display = "";
+      clampWidgetIntoView(widget);
+    }
   });
+}
+
+function clampWidgetIntoView(widget) {
+  if (!widget.style.left || widget.style.left === "auto") return;
+  const maxLeft = Math.max(0, window.innerWidth - widget.offsetWidth);
+  const maxTop = Math.max(0, window.innerHeight - widget.offsetHeight);
+  const left = Math.min(Math.max(0, parseInt(widget.style.left, 10) || 0), maxLeft);
+  const top = Math.min(Math.max(0, parseInt(widget.style.top, 10) || 0), maxTop);
+  widget.style.left = `${left}px`;
+  widget.style.top = `${top}px`;
+}
+
+function gradeClass(gpa) {
+  const g = parseFloat(gpa);
+  if (g >= 3.67) return "gpa-good";
+  if (g >= 2.67) return "gpa-ok";
+  if (g >= 1.67) return "gpa-warn";
+  return "gpa-bad";
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function buildCourseRow(c) {
+  const courseDiv = el("div", c.noMarks ? "gpa-course gpa-course-empty" : "gpa-course");
+
+  const nameDiv = el("div", "gpa-course-name", c.fullName || c.course);
+  if (c.nonCredit) {
+    nameDiv.appendChild(document.createTextNode(" "));
+    nameDiv.appendChild(el("span", "gpa-noncredit-tag", "Non-Credit"));
+  }
+  courseDiv.appendChild(nameDiv);
+
+  if (c.noMarks) {
+    courseDiv.appendChild(el("div", "gpa-course-stats gpa-course-stats-empty", "No marks yet"));
+    return courseDiv;
+  }
+
+  const stats = el("div", "gpa-course-stats");
+  stats.appendChild(document.createTextNode(`${c.obtained}/${c.total} · ${c.percentage}% · `));
+  stats.appendChild(el("span", `gpa-grade ${gradeClass(c.gpa)}`, `${c.letter} (${c.gpa})`));
+  courseDiv.appendChild(stats);
+
+  const bar = el("div", "gpa-bar");
+  const fill = el("div", `gpa-bar-fill ${gradeClass(c.gpa)}`);
+  fill.style.width = `${Math.min(100, Math.max(0, parseFloat(c.percentage)))}%`;
+  bar.appendChild(fill);
+  if (c.classAvgPct !== null) {
+    const marker = el("div", "gpa-bar-avg");
+    marker.style.left = `${Math.min(100, Math.max(0, parseFloat(c.classAvgPct)))}%`;
+    marker.title = `Class average: ${c.classAvgPct}%`;
+    bar.appendChild(marker);
+  }
+  courseDiv.appendChild(bar);
+
+  const meta = [];
+  if (c.classAvgPct !== null) {
+    const diff = parseFloat(c.percentage) - parseFloat(c.classAvgPct);
+    meta.push(`Class avg ${c.classAvgPct}% (${diff >= 0 ? "+" : ""}${diff.toFixed(1)})`);
+  }
+  meta.push(`${c.credits} cr`);
+  courseDiv.appendChild(el("div", "gpa-course-meta", meta.join(" · ")));
+
+  return courseDiv;
 }
 
 function renderWidget(data, widgetState) {
   const state = { ...DEFAULT_WIDGET_STATE, ...(widgetState || {}) };
 
   let widget = document.getElementById("gpa-extension-widget");
-  if (!widget) {
-    widget = document.createElement("div");
+  const isNew = !widget;
+  if (isNew) {
+    widget = el("div");
     widget.id = "gpa-extension-widget";
     document.body.appendChild(widget);
   }
+  widget.textContent = "";
 
-  let html = `
-    <div class="gpa-header">
-      <span>📊 Live GPA</span>
-      <div class="gpa-header-actions">
-        <button id="gpa-min-btn" title="Minimize">${state.collapsed ? "▢" : "–"}</button>
-        <button id="gpa-close-btn" title="Close">✕</button>
-      </div>
-    </div>
-    <div class="gpa-body" style="${state.collapsed ? "display:none;" : ""}">
-  `;
+  const header = el("div", "gpa-header");
+  header.appendChild(el("span", "", "📊 Live GPA"));
+
+  const actions = el("div", "gpa-header-actions");
+  const minBtn = el("button", "", state.collapsed ? "▢" : "–");
+  minBtn.type = "button";
+  minBtn.id = "gpa-min-btn";
+  minBtn.title = state.collapsed ? "Expand" : "Minimize";
+  actions.appendChild(minBtn);
+
+  const closeBtn = el("button", "", "✕");
+  closeBtn.type = "button";
+  closeBtn.id = "gpa-close-btn";
+  closeBtn.title = "Close";
+  actions.appendChild(closeBtn);
+
+  header.appendChild(actions);
+  widget.appendChild(header);
+
+  const body = el("div", "gpa-body");
+  if (state.collapsed) body.style.display = "none";
 
   if (data.courseResults.length === 0) {
-    html += `<p class="gpa-empty">No marks found yet.</p>`;
+    body.appendChild(el("p", "gpa-empty", "No marks found yet."));
   } else {
-    data.courseResults.forEach(c => {
-      if (c.noMarks) {
-        html += `
-          <div class="gpa-course gpa-course-empty">
-            <div class="gpa-course-name">
-  ${c.fullName || c.course}
-</div>
-            <div class="gpa-course-stats gpa-course-stats-empty">No marks yet</div>
-          </div>
-        `;
-        return;
-      }
-      html += `
-        <div class="gpa-course">
-          <div class="gpa-course-name">
-  ${c.fullName || c.course}${c.nonCredit ? ' <span class="gpa-noncredit-tag">Non-Credit</span>' : ''}
-</div>
-          <div class="gpa-course-stats">
-            ${c.obtained}/${c.total} marks &middot; ${c.percentage}% &middot; ${c.letter} (GPA ${c.gpa})
-          </div>
-        </div>
-      `;
-    });
-    html += `
-      <div class="gpa-semester">
-        Semester GPA: <strong>${data.semesterGPA}</strong>
-      </div>
-    `;
+    data.courseResults.forEach(c => body.appendChild(buildCourseRow(c)));
+
+    const semesterDiv = el("div", "gpa-semester");
+    semesterDiv.appendChild(document.createTextNode("Semester GPA: "));
+    semesterDiv.appendChild(el("strong", "", data.semesterGPA));
+    body.appendChild(semesterDiv);
+
+    body.appendChild(el("div", "gpa-footnote", "Projection from marks uploaded so far."));
   }
 
-  html += `</div>`;
-  widget.innerHTML = html;
+  widget.appendChild(body);
 
-  // Restore saved position, if any
-  if (state.left !== null && state.top !== null) {
+  if (isNew && state.left !== null && state.top !== null) {
     widget.style.left = `${state.left}px`;
     widget.style.top = `${state.top}px`;
     widget.style.right = "auto";
     widget.style.bottom = "auto";
+    clampWidgetIntoView(widget);
   }
 
   if (state.closed) {
@@ -299,230 +409,267 @@ function renderWidget(data, widgetState) {
     showReopenChip();
   }
 
-  document.getElementById("gpa-close-btn").addEventListener("click", () => {
+  closeBtn.addEventListener("click", () => {
     widget.style.display = "none";
     saveWidgetState({ closed: true });
     showReopenChip();
   });
 
-  document.getElementById("gpa-min-btn").addEventListener("click", () => {
-    const body = widget.querySelector(".gpa-body");
-    const minBtn = document.getElementById("gpa-min-btn");
+  minBtn.addEventListener("click", () => {
     const nowCollapsed = body.style.display !== "none";
     body.style.display = nowCollapsed ? "none" : "";
     minBtn.textContent = nowCollapsed ? "▢" : "–";
+    minBtn.title = nowCollapsed ? "Expand" : "Minimize";
     saveWidgetState({ collapsed: nowCollapsed });
   });
 
-  if (!widget.dataset.dragInitialized) {
-    widget.dataset.dragInitialized = "true";
-
-    let isDragging = false;
-    let offsetX = 0;
-    let offsetY = 0;
-
-    const header = widget.querySelector(".gpa-header");
-
-    header.style.cursor = "move";
-
-    header.addEventListener("mousedown", (e) => {
-        // Don't start a drag if the press originated on a header button
-        if (e.target.closest("#gpa-close-btn") || e.target.closest("#gpa-min-btn")) return;
-
-        isDragging = true;
-
-        const rect = widget.getBoundingClientRect();
-        offsetX = e.clientX - rect.left;
-        offsetY = e.clientY - rect.top;
-
-        // Pin the widget's current on-screen position with left/top
-        // BEFORE clearing right/bottom - otherwise, for one frame, neither
-        // is set and the browser snaps it to its default flow position.
-        widget.style.left = `${rect.left}px`;
-        widget.style.top = `${rect.top}px`;
-        widget.style.right = "auto";
-        widget.style.bottom = "auto";
-
-        document.body.style.userSelect = "none";
-    });
-
-    document.addEventListener("mousemove", (e) => {
-        if (!isDragging) return;
-
-        const maxLeft = window.innerWidth - widget.offsetWidth;
-        const maxTop = window.innerHeight - widget.offsetHeight;
-
-        const newLeft = Math.min(Math.max(0, e.clientX - offsetX), maxLeft);
-        const newTop = Math.min(Math.max(0, e.clientY - offsetY), maxTop);
-
-        widget.style.left = `${newLeft}px`;
-        widget.style.top = `${newTop}px`;
-    });
-
-    document.addEventListener("mouseup", () => {
-        if (!isDragging) return;
-        isDragging = false;
-        document.body.style.userSelect = "";
-        saveWidgetState({
-          left: parseInt(widget.style.left, 10),
-          top: parseInt(widget.style.top, 10)
-        });
-    });
-}
+  if (isNew) initWidgetDrag(widget);
 }
 
-function injectStatsIntoDOM(data) {
+// Drag listeners are attached once to the widget (delegated to whatever
+// header is currently inside it), so re-rendering never loses dragging.
+function initWidgetDrag(widget) {
+  let isDragging = false;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  widget.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    if (!e.target.closest(".gpa-header")) return;
+    if (e.target.closest("button")) return;
+
+    isDragging = true;
+    const rect = widget.getBoundingClientRect();
+    offsetX = e.clientX - rect.left;
+    offsetY = e.clientY - rect.top;
+
+    // Pin current position with left/top before clearing right/bottom.
+    widget.style.left = `${rect.left}px`;
+    widget.style.top = `${rect.top}px`;
+    widget.style.right = "auto";
+    widget.style.bottom = "auto";
+
+    document.body.style.userSelect = "none";
+    e.preventDefault();
+  });
+
+  document.addEventListener("mousemove", (e) => {
+    if (!isDragging) return;
+    const maxLeft = Math.max(0, window.innerWidth - widget.offsetWidth);
+    const maxTop = Math.max(0, window.innerHeight - widget.offsetHeight);
+    widget.style.left = `${Math.min(Math.max(0, e.clientX - offsetX), maxLeft)}px`;
+    widget.style.top = `${Math.min(Math.max(0, e.clientY - offsetY), maxTop)}px`;
+  });
+
+  document.addEventListener("mouseup", () => {
+    if (!isDragging) return;
+    isDragging = false;
+    document.body.style.userSelect = "";
+    saveWidgetState({
+      left: parseInt(widget.style.left, 10),
+      top: parseInt(widget.style.top, 10)
+    });
+  });
+
+  window.addEventListener("resize", () => clampWidgetIntoView(widget));
+}
+
+// ---------------------------------------------------------------------------
+// In-page injections
+// ---------------------------------------------------------------------------
+
+// FAST shows a per-assessment Average but leaves each section's Total-row
+// average blank. Fill it in (only where the portal left it empty).
+function injectSectionAverages() {
+  document.querySelectorAll(".tab-content > .tab-pane table.sum_table").forEach(table => {
+    if (isGrandTotalTable(table)) return;
+    const section = parseSection(table);
+    if (!section || section.classAvg === null || !section.totalRow) return;
+
+    const avgCell = section.totalRow.querySelector(".totalColAverageMarks");
+    if (!avgCell) return;
+
+    const existing = avgCell.textContent.trim();
+    if (existing && existing !== "-" && !avgCell.dataset.fixTheFlex) return;
+
+    avgCell.textContent = section.classAvg.toFixed(2);
+    avgCell.dataset.fixTheFlex = "true";
+  });
+}
+
+function injectCourseBadges(data) {
   data.courseResults.forEach(c => {
     const tab = document.getElementById(c.course);
-    if (!tab) return;
-
-    const heading = tab.querySelector("h5");
+    const heading = tab?.querySelector("h5");
     if (!heading) return;
 
     let badge = heading.querySelector(".live-gpa-badge");
     if (!badge) {
-      badge = document.createElement("span");
-      badge.className = "live-gpa-badge";
+      badge = el("span", "live-gpa-badge");
       heading.appendChild(badge);
     }
 
-    badge.innerHTML = ` &mdash; <strong style="color:#1a73e8; background:#e8f0fe; padding:4px 8px; border-radius:12px; font-size:14px; margin-left:10px;">${c.course} · ${c.percentage}% · ${c.letter} · GPA: ${c.gpa}</strong>`;
+    badge.textContent = "";
+    badge.appendChild(document.createTextNode(" — "));
+    const pill = el("strong", c.noMarks ? "live-gpa-pill live-gpa-pill-empty" : `live-gpa-pill ${gradeClass(c.gpa)}`);
+    pill.textContent = c.noMarks
+      ? `${c.course} · No marks yet`
+      : `${c.course} · ${c.percentage}% · ${c.letter} · GPA: ${c.gpa}`;
+    badge.appendChild(pill);
   });
+}
 
-  let sgpaBanner = document.getElementById("live-sgpa-banner");
-  if (!sgpaBanner) {
-    sgpaBanner = document.createElement("div");
-    sgpaBanner.id = "live-sgpa-banner";
-    
+function injectSgpaBanner(data) {
+  let banner = document.getElementById("live-sgpa-banner");
+  if (!banner) {
+    banner = el("div");
+    banner.id = "live-sgpa-banner";
     const tabContent = document.querySelector(".tab-content");
     if (tabContent && tabContent.parentNode) {
-        tabContent.parentNode.insertBefore(sgpaBanner, tabContent);
+      tabContent.parentNode.insertBefore(banner, tabContent);
     } else {
-        document.body.prepend(sgpaBanner);
+      document.body.prepend(banner);
     }
   }
 
-  sgpaBanner.innerHTML = `
-    <div style="background: linear-gradient(135deg, #1a73e8 0%, #0d47a1 100%); color: white; padding: 16px 24px; border-radius: 10px; margin-bottom: 24px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
-        <h4 style="margin: 0; font-size: 18px; font-weight: 600;">📊 Live Semester Projection</h4>
-        <div style="font-size: 24px; font-weight: 700;">SGPA: ${data.semesterGPA}</div>
-    </div>
-  `;
+  banner.textContent = "";
+  const box = el("div", "live-sgpa-box");
+  box.appendChild(el("h4", "", "📊 Live Semester Projection"));
 
-  // Populate Grand Total Marks table - only if tfoot is empty (official data doesn't exist)
-  // Find all Grand Total tables on the page dynamically
-  const grandTotalTables = document.querySelectorAll("div[id*='Grand_Total_Marks'] table");
-  
-  grandTotalTables.forEach(table => {
+  const right = el("div", "live-sgpa-right");
+  right.appendChild(el("div", "live-sgpa-value", `SGPA: ${data.semesterGPA}`));
+  if (data.totalCredits > 0) {
+    right.appendChild(el("div", "live-sgpa-sub", `${data.totalCredits} credit hours counted`));
+  }
+  box.appendChild(right);
+  banner.appendChild(box);
+}
+
+function fetchClassStats(numericId, semId) {
+  return pageFetch(new URL("/Student/GetClassAvg", location.href).href, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+      "X-Requested-With": "XMLHttpRequest"
+    },
+    body: `CourseId=${encodeURIComponent(numericId)}&SemID=${encodeURIComponent(semId)}`
+  })
+    .then(res => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.text();
+    })
+    .then(text => {
+      if (!text || !text.trim()) return null;
+      let rows;
+      try {
+        rows = JSON.parse(text);
+      } catch (e) {
+        return null; // e.g. login page after session expiry
+      }
+      return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+    });
+}
+
+// Fill the (normally empty) Grand Total Marks table for each course.
+function injectGrandTotals(data) {
+  const semId = document.getElementById("SemId")?.value || null;
+
+  document.querySelectorAll('div[id$="Grand_Total_Marks"] table').forEach(table => {
     const tbody = table.querySelector("tbody");
     const tfoot = table.querySelector("tfoot");
-    
-    // If tfoot exists and has rows with data, don't populate tbody
-    if (tfoot && tfoot.querySelector("tr td")) {
-      // Official data exists in tfoot, skip
-      return;
-    }
-    
-    // Only populate tbody if there's no tfoot data and tbody is empty
-    if (tbody && tbody.querySelectorAll("tr").length === 0) {
-      // Extract course code from the table's parent ID
-      const tableContainer = table.closest("div[id*='Grand_Total_Marks']");
-      const tableId = tableContainer ? tableContainer.id : "";
-      // Extract course code (e.g., "CL1004" from "CL1004-Grand_Total_Marks")
-      const courseCode = tableId.split("-")[0];
-      
-      // Find the course result for this specific course
-      const courseResult = data.courseResults.find(c => c.course === courseCode);
-      
-      if (courseResult) {
-        // Use only this course's data
-        const total = parseFloat(courseResult.total);
-        const obtained = parseFloat(courseResult.obtained);
-        
-        tbody.innerHTML = `
-          <tr>
-            <td class="text-center"><strong>${total.toFixed(2)}</strong></td>
-            <td class="text-center"><strong>${obtained.toFixed(2)}</strong></td>
-            <td class="text-center">-</td>
-            <td class="text-center">-</td>
-            <td class="text-center">-</td>
-            <td class="text-center">-</td>
-          </tr>
-        `;
-      }
-    }
-  });
-}
+    if (!tbody) return;
+    if (tfoot && tfoot.querySelector("tr td")) return; // official data present
 
-function preWarmGrandTotals() {
-  const buttons = document.querySelectorAll('[onclick^="ftn_calculateMarks"]');
-  const semSelect = document.getElementById("SemId");
-  const semId = semSelect ? semSelect.value : null;
-  if (!semId) return;
+    // Only fill a tbody that is empty or that we filled ourselves.
+    const ours = tbody.querySelector("tr[data-fix-the-flex]");
+    if (!ours && tbody.querySelectorAll("tr").length > 0) return;
 
-  const setText = (id, value) => {
-    const el = document.getElementById(id);
-    if (el && !el.textContent.trim() && typeof value === "number" && !isNaN(value)) {
-      el.textContent = value.toFixed(2);
-    }
-  };
+    const container = table.closest('div[id$="Grand_Total_Marks"]');
+    const courseCode = container.id.replace(/-Grand_Total_Marks$/, "");
+    const c = data.courseResults.find(r => r.course === courseCode);
+    if (!c || c.noMarks) return;
 
-  buttons.forEach(btn => {
-    const match = btn.getAttribute("onclick").match(/ftn_calculateMarks\('?(\d+)'?\)/);
-    if (!match) return;
-    const id = match[1];
+    const cell = (value, bold) => {
+      const td = el("td", "text-center");
+      if (bold) td.appendChild(el("strong", "", value));
+      else td.textContent = value;
+      return td;
+    };
 
-    // Skip if already populated (e.g. user already expanded it)
-    const avgEl = document.getElementById(`GrandtotalClassAvg_${id}`);
-    if (avgEl && avgEl.textContent.trim()) return;
+    const row = el("tr");
+    row.dataset.fixTheFlex = "true";
+    const minTd = cell("-");
+    const maxTd = cell("-");
+    const stdTd = cell("-");
+    row.appendChild(cell(c.total, true));
+    row.appendChild(cell(c.obtained, true));
+    row.appendChild(c.classAvg !== null ? cell(c.classAvg, true) : cell("-"));
+    row.appendChild(minTd);
+    row.appendChild(maxTd);
+    row.appendChild(stdTd);
 
-    // Sum weightage cells for this course's total column, same as the portal's own script
-    let tempGrandTotal = 0;
-    document.querySelectorAll(`.totalColumn_${id} .totalColweightage`).forEach(cell => {
-      const val = parseFloat(cell.textContent);
-      if (!isNaN(val)) tempGrandTotal += val;
-    });
-    if (tempGrandTotal > 0) {
-      setText(`GrandtotalColMarks_${id}`, tempGrandTotal);
-    }
+    if (ours) ours.replaceWith(row);
+    else tbody.appendChild(row);
 
-    fetch("../Student/GetClassAvg", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: `CourseId=${encodeURIComponent(id)}&SemID=${encodeURIComponent(semId)}`
-    })
-      .then(res => res.json())
-      .then(rows => {
-        if (!Array.isArray(rows)) return;
-        rows.forEach(row => {
-          setText(`GrandtotalClassAvg_${id}`, row.CLASS_AVG);
-          setText(`GrandtotalClassMax_${id}`, row.CLASS_MAX);
-          setText(`GrandtotalClassMin_${id}`, row.CLASS_MIN);
-          setText(`GrandtotalClassStdDev_${id}`, row.CLASS_STD);
-          setText(`GrandtotalObtMarks_${id}`, row.TOT_WEIGHT);
-        });
+    // Min / Max / Std Dev come from the portal's own GetClassAvg endpoint
+    // (same call its "Grand Total Marks" button makes). It returns nothing
+    // until the course is fully graded, in which case the dashes stay.
+    const btn = table.closest(".card")?.querySelector('[onclick*="ftn_calculateMarks"]');
+    const match = btn?.getAttribute("onclick").match(/ftn_calculateMarks\(\s*'?(\d+)'?\s*\)/);
+    if (!match || !semId) return;
+
+    fetchClassStats(match[1], semId)
+      .then(r => {
+        if (!r) return;
+        const fill = (td, value) => {
+          const n = num(value);
+          if (n !== null) td.textContent = n.toFixed(2);
+        };
+        fill(minTd, r.CLASS_MIN);
+        fill(maxTd, r.CLASS_MAX);
+        fill(stdTd, r.CLASS_STD);
       })
-      .catch(() => {}); // silent - this is a background nicety, not core functionality
+      .catch(err => console.warn(`[Fix the Flex] GetClassAvg failed for ${courseCode}:`, err));
   });
 }
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
 
 function run() {
   chrome.storage.local.get(["savedCourseCredits", "nonCreditCourses", WIDGET_STATE_KEY], (storage) => {
     const creditsMap = storage.savedCourseCredits || {};
     const nonCreditCourses = storage.nonCreditCourses || [];
     const widgetState = storage[WIDGET_STATE_KEY] || DEFAULT_WIDGET_STATE;
-    const marksData = scrapeMarks();
-    const result = calculateGPA(marksData, creditsMap, nonCreditCourses);
-    
-    renderWidget(result, widgetState);
-    injectStatsIntoDOM(result);
-    preWarmGrandTotals();
 
-    chrome.storage.local.set({ latestGPAData: result, lastUpdated: new Date().toISOString() });
+    const result = calculateGPA(scrapeMarks(), creditsMap, nonCreditCourses);
+
+    renderWidget(result, widgetState);
+    injectSectionAverages();
+    injectCourseBadges(result);
+    injectSgpaBanner(result);
+    injectGrandTotals(result);
+
+    const semSelect = document.getElementById("SemId");
+    const semesterName = semSelect?.selectedOptions?.[0]?.textContent.trim() || null;
+
+    chrome.storage.local.set({
+      latestGPAData: { ...result, semesterName },
+      lastUpdated: new Date().toISOString()
+    });
   });
 }
 
-run();
+// Re-calculate when credit hours arrive from the background transcript sync
+// (on a first visit they land after the initial run).
+let rerunTimer = null;
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (!changes.savedCourseCredits && !changes.nonCreditCourses) return;
+  clearTimeout(rerunTimer);
+  rerunTimer = setTimeout(run, 100);
+});
 
-// const observer = new MutationObserver(() => run());
-// observer.observe(document.body, { childList: true, subtree: true });
+run();

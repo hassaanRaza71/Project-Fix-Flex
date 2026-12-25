@@ -1,18 +1,39 @@
 # Fix the Flex — Live GPA & Attendance Tracker for FAST FlexStudent Portal
 
-**v2.0**
+**v2.3**
 
-A Chrome extension that calculates your real-time GPA directly on the FAST
-FlexStudent marks page, using the official grading formula, and now also
-tracks your attendance safety margin. It fills in the "Grand Total" table,
-which the portal usually leaves blank, and syncs your real credit hours
-straight from your Transcript.
+A browser extension (Chrome, Edge, Firefox and Firefox for Android) that
+calculates your real-time GPA directly on the FAST FlexStudent marks page,
+using the official grading formula, and tracks your attendance safety margin.
+It fills in the "Grand Total" table, which the portal usually leaves blank,
+syncs your real credit hours straight from your Transcript, and can fill in
+course feedback forms in one click.
+
+## What's new in v2.3
+
+- **Firefox for Android** — install it on your phone; the widget docks at the
+  bottom of the screen on narrow displays.
+- **Course feedback autofill** — answer every feedback question in one click
+  (you still review and submit yourself).
+- **Class comparison** — each course shows the class average and how far
+  above/below it you are, with a colour-coded progress bar.
+- **Smarter Best-N handling** — partly graded best-of-N sections now count
+  only your best items, and section class averages are scaled to the counted
+  weight instead of overshooting.
+- **Fixes** — no more `undefined%` badges for courses without marks, lab
+  courses now include every section in the class average, SGPA updates as
+  soon as credit hours sync (no refresh needed), and the widget keeps
+  dragging after it updates.
+- **Popup refresh** — cleaner summary with the semester name, last-updated
+  time, and a **Re-sync credit hours** button.
 
 ## Features
 
 - **Live GPA widget** — floating, draggable panel showing your projected
   percentage, letter grade, and GPA for each course as marks get uploaded.
   Remembers its position across page reloads.
+- **Class comparison** — the class average for the same graded items, how far
+  above/below it you are, and a progress bar with a class-average marker.
 - **Minimize or close** — collapse the widget to just its header, or close
   it entirely. Closing tucks it into a small floating icon in the bottom
   right corner — one tap brings it right back, no reload needed.
@@ -21,22 +42,28 @@ straight from your Transcript.
 - **"No marks yet" courses** — non-credit or ungraded courses (e.g. Sirat-Un-Nabi)
   are shown clearly instead of silently disappearing from the widget.
 - **Grand Total auto-fill** — populates the empty Grand Total table for each
-  course with your live obtained/total marks, and pre-fetches the official
-  class average/min/max/std-dev in the background so it's ready the moment
-  you expand it.
-- **Attendance absence tracker** — on the Attendance page, each course now
+  course with your live obtained/total marks and class average, and fetches
+  the official min/max/std-dev in the background once the course is fully
+  graded.
+- **Section averages** — fills the blank "Average" cell in each section's
+  Total row.
+- **Attendance absence tracker** — on the Attendance page, each course
   shows how many classes (in hours) you can still miss before dropping below
   80% — color-coded green/orange/red based on your real credit hours.
 - **Automatic credit hours sync** — silently fetches your Transcript page in
-  the background (throttled to once a day) from the Marks or Attendance
-  page, so GPA and attendance math uses your real credit hours — no manual
-  visit required.
+  the background (throttled to once a day, sooner when a new course appears)
+  from the Marks or Attendance page, so GPA and attendance math uses your
+  real credit hours — no manual visit required.
+- **Course feedback autofill** — on a course's feedback page, pick one answer
+  (e.g. "Agree") and an optional comment, then click **Fill all questions**.
 - **Inline course badges** — each course tab heading shows a quick summary
-  (percentage, letter grade, GPA).
+  (percentage, letter grade, GPA), colour-coded by grade.
 - **Popup summary** — click the extension icon for a compact overview of all
   courses and your SGPA.
 
 ## Installation
+
+### Chrome / Edge
 
 1. Download or clone this extension folder onto your computer.
 2. Open Chrome (or Edge) and go to `chrome://extensions`.
@@ -44,6 +71,11 @@ straight from your Transcript.
 4. Click **Load unpacked**.
 5. Select the folder containing `manifest.json`.
 6. The extension should now appear in your extensions list and toolbar.
+
+### Firefox (desktop and Android)
+
+Install **Fix the Flex** from addons.mozilla.org. On Android, open the
+add-on's page in Firefox for Android and tap **Add to Firefox**.
 
 ## How to Use
 
@@ -54,11 +86,12 @@ The extension keeps your credit hours accurate on its own:
 1. Every time you're on the **Marks** or **Attendance** page, it silently
    fetches your **Transcript** page in the background (throttled to once
    per day, so it won't spam requests) and reads your real credit hours per
-   course.
-2. Nothing to click, nothing to wait for — it just quietly stays in sync.
-3. You can still visit **Student → Transcript** directly at any time to
-   force an immediate refresh (useful right after a new semester's course
-   registration changes).
+   course. If a course on the page has no credit hours saved yet (e.g. a
+   new semester), it re-syncs within the hour.
+2. Nothing to click, nothing to wait for — the GPA updates by itself once
+   the sync finishes.
+3. To force a refresh, click **Re-sync credit hours** in the popup, or
+   visit **Student → Transcript** directly.
 
 > Until the first sync completes (e.g. the very first time you use the
 > extension), it uses a default guess (1 credit for lab courses, 3 for
@@ -67,18 +100,15 @@ The extension keeps your credit hours accurate on its own:
 ### 2. View your live GPA
 
 1. Go to **Student → Student Marks**.
-2. Click through each course tab (CL1004, CS1004, etc.) — the extension
-   reads the marks table for whichever tab is active.
-3. A floating widget appears showing:
+2. A floating widget appears showing:
    - Each course's obtained/total marks, percentage, letter grade, and GPA
+   - The class average and your difference from it
    - "No marks yet" for courses without graded assessments
    - Your overall SGPA at the bottom
-4. A blue **SGPA banner** also appears at the top of the page with your
+3. A blue **SGPA banner** also appears at the top of the page with your
    live semester GPA.
-5. Each course heading gets a small badge showing that course's stats.
-6. The **Grand Total** table for each course fills in automatically —
-   including official class average/min/max/std-dev, pre-fetched in the
-   background.
+4. Each course heading gets a small badge showing that course's stats.
+5. The **Grand Total** table for each course fills in automatically.
 
 ### 3. Move, minimize, or close the widget
 
@@ -97,10 +127,31 @@ The extension keeps your credit hours accurate on its own:
 3. Color coding: green = safe, orange = one or fewer absences of buffer
    left, red = already over the limit.
 
-### 5. Check the popup
+### 5. Fill in course feedback
 
-Click the extension's icon in the toolbar at any time to see a quick text
-summary of all courses scraped so far and your current SGPA.
+1. Go to **Course Feedback** and click **Give Feedback** for a course.
+2. In the **⚡ Autofill Feedback** panel, choose an answer for all questions
+   and, optionally, a comment for the empty comment box.
+3. Click **Fill all questions**. The page scrolls to the portal's **Submit**
+   button — review your answers and submit. The extension never submits for
+   you, and it remembers your last choice for the next course.
+
+### 6. Check the popup
+
+Click the extension's icon in the toolbar at any time to see a quick
+summary of all courses and your current SGPA.
+
+## Privacy
+
+- The extension only reads pages on `flexstudent.nu.edu.pk` that you are
+  already logged into.
+- All data (course names, credit hours, marks, attendance) is stored
+  **locally** on your device using the browser's `storage` API.
+- No data is sent to any third-party server, analytics service, or the
+  developer. The only network requests are same-origin calls back to
+  `flexstudent.nu.edu.pk` (your Transcript page and the portal's own
+  class-statistics endpoint).
+- No remote code is loaded; all logic ships in this extension package.
 
 ## Notes
 

@@ -60,7 +60,8 @@
   transition: background 0.12s ease;
 }
 
-.gpa-course:last-of-type {
+.gpa-course:last-of-type,
+.gpa-course:nth-last-child(3) {
   border-bottom: none;
 }
 
@@ -100,6 +101,112 @@
   text-align: center;
 }
 
+.gpa-grade {
+  font-weight: 700;
+}
+
+.gpa-grade.gpa-good { color: #0f8a3f; }
+.gpa-grade.gpa-ok   { color: #1a73e8; }
+.gpa-grade.gpa-warn { color: #c9740a; }
+.gpa-grade.gpa-bad  { color: #c62828; }
+
+.gpa-bar {
+  position: relative;
+  height: 5px;
+  margin-top: 5px;
+  background: #eef0f2;
+  border-radius: 3px;
+}
+
+.gpa-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: #1a73e8;
+}
+
+.gpa-bar-fill.gpa-good { background: #0f8a3f; }
+.gpa-bar-fill.gpa-ok   { background: #1a73e8; }
+.gpa-bar-fill.gpa-warn { background: #c9740a; }
+.gpa-bar-fill.gpa-bad  { background: #c62828; }
+
+.gpa-bar-avg {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 11px;
+  margin-left: -1px;
+  background: #1c1f24;
+  border-radius: 1px;
+}
+
+.gpa-course-meta {
+  color: #8a929c;
+  font-size: 11px;
+  margin-top: 3px;
+}
+
+.gpa-footnote {
+  color: #9aa1ab;
+  font-size: 10.5px;
+  text-align: center;
+  margin-top: 6px;
+}
+
+/* Badge appended to each course heading */
+.live-gpa-pill {
+  color: #1a73e8;
+  background: #e8f0fe;
+  padding: 4px 8px;
+  border-radius: 12px;
+  font-size: 14px;
+  margin-left: 10px;
+}
+
+.live-gpa-pill.gpa-good { color: #0b6b31; background: #e3f4ea; }
+.live-gpa-pill.gpa-warn { color: #8f5207; background: #fdf0de; }
+.live-gpa-pill.gpa-bad  { color: #a11f1f; background: #fde7e7; }
+
+.live-gpa-pill-empty {
+  color: #616a76;
+  background: #eef0f2;
+  font-weight: 500;
+  font-style: italic;
+}
+
+/* SGPA banner above the course tabs */
+.live-sgpa-box {
+  background: linear-gradient(135deg, #1a73e8 0%, #0d47a1 100%);
+  color: #fff;
+  padding: 16px 24px;
+  border-radius: 10px;
+  margin-bottom: 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.live-sgpa-box h4 {
+  margin: 0;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.live-sgpa-right {
+  text-align: right;
+}
+
+.live-sgpa-value {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.live-sgpa-sub {
+  font-size: 12px;
+  opacity: 0.85;
+}
+
 .gpa-empty {
   color: #888;
   text-align: center;
@@ -125,4 +232,45 @@
 
 #gpa-reopen-chip:hover {
   transform: scale(1.08);
+}
+
+/* Phones (Firefox for Android): dock the widget as a bottom sheet instead
+   of a floating panel, ignoring any desktop drag position. */
+@media (max-width: 600px) {
+  #gpa-extension-widget {
+    left: 8px !important;
+    right: 8px !important;
+    top: auto !important;
+    bottom: 8px !important;
+    width: auto;
+    max-height: 45vh;
+  }
+
+  #gpa-extension-widget .gpa-header {
+    cursor: default !important;
+  }
+
+  .live-sgpa-box {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 12px 16px;
+  }
+
+  .live-sgpa-box h4 {
+    font-size: 15px;
+  }
+
+  .live-sgpa-value {
+    font-size: 20px;
+  }
+
+  .live-sgpa-right {
+    text-align: left;
+  }
+
+  .live-gpa-pill {
+    display: inline-block;
+    margin: 4px 0 0;
+    font-size: 12px;
+  }
 }
