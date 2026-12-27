@@ -1,6 +1,6 @@
 # Fix the Flex — Live GPA & Attendance Tracker for FAST FlexStudent Portal
 
-**v2.3**
+**v2.4**
 
 A browser extension (Chrome, Edge, Firefox and Firefox for Android) that
 calculates your real-time GPA directly on the FAST FlexStudent marks page,
@@ -8,6 +8,12 @@ using the official grading formula, and tracks your attendance safety margin.
 It fills in the "Grand Total" table, which the portal usually leaves blank,
 syncs your real credit hours straight from your Transcript, and can fill in
 course feedback forms in one click.
+
+## What's new in v2.4
+
+- **Custom grade cutoffs for relative grading** — click **⚙** on the widget to
+  change the cutoffs for all courses or just one. The official absolute scale
+  stays the default.
 
 ## What's new in v2.3
 
@@ -34,6 +40,8 @@ course feedback forms in one click.
   Remembers its position across page reloads.
 - **Class comparison** — the class average for the same graded items, how far
   above/below it you are, and a progress bar with a class-average marker.
+- **Absolute or relative grading** — uses FAST's official absolute scale by
+  default, with editable cutoffs for relatively graded courses.
 - **Minimize or close** — collapse the widget to just its header, or close
   it entirely. Closing tucks it into a small floating icon in the bottom
   right corner — one tap brings it right back, no reload needed.
@@ -118,7 +126,21 @@ The extension keeps your credit hours accurate on its own:
 - Click **✕** to close it. A small floating icon appears in the bottom
   right — tap it anytime to bring the widget back instantly.
 
-### 4. Check your attendance safety margin
+### 4. Set cutoffs for relatively graded courses
+
+1. Click **⚙** in the widget's header.
+2. Choose **All courses** or a single course. A course's own cutoffs take
+   priority over the all-courses ones.
+3. Change any grade. With **Move all grades together** ticked, the others
+   move by the same amount: setting A to 82 makes A- 78, B+ 74, and so on.
+   Untick it to set each grade separately.
+4. Check the preview, then click **Save**. **Reset to official** brings back
+   the default scale.
+
+> Whole-number cutoffs include rounding, like the official scale: a cutoff of
+> 82 is reached from 81.51%. Decimal cutoffs are applied exactly.
+
+### 5. Check your attendance safety margin
 
 1. Go to **Student → Attendance**.
 2. Next to each course's attendance percentage, you'll see something like
@@ -127,7 +149,7 @@ The extension keeps your credit hours accurate on its own:
 3. Color coding: green = safe, orange = one or fewer absences of buffer
    left, red = already over the limit.
 
-### 5. Fill in course feedback
+### 6. Fill in course feedback
 
 1. Go to **Course Feedback** and click **Give Feedback** for a course.
 2. In the **⚡ Autofill Feedback** panel, choose an answer for all questions
@@ -136,7 +158,7 @@ The extension keeps your credit hours accurate on its own:
    button — review your answers and submit. The extension never submits for
    you, and it remembers your last choice for the next course.
 
-### 6. Check the popup
+### 7. Check the popup
 
 Click the extension's icon in the toolbar at any time to see a quick
 summary of all courses and your current SGPA.
@@ -158,7 +180,9 @@ summary of all courses and your current SGPA.
 - This tool gives **projections only** based on data currently visible on
   the portal — it is not official and does not replace your university's
   results or attendance records.
-- The grading formula matches FAST-NUCES's official percentage-to-GPA scale.
+- The default grading formula matches FAST-NUCES's official percentage-to-GPA
+  scale. Custom cutoffs are your own estimate: only your instructor knows the
+  final relative-grading curve.
 - Marks shown as `-` (ungraded) are excluded from calculations.
 - Attendance allowance assumes a standard 16-week semester and the 80%
   minimum-attendance policy; confirm your own department's exact policy if

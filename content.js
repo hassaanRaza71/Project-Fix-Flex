@@ -1,34 +1,63 @@
 // Fix the Flex - live GPA on the FlexStudent "Student Marks" page.
 
 // ---------------------------------------------------------------------------
-// Grading scale (FAST absolute grading; thresholds account for rounding)
+// Grading scale
 // ---------------------------------------------------------------------------
 
-const GRADE_BANDS = [
-  { min: 89.51, letter: "A+", gpa: 4.00 },
-  { min: 85.51, letter: "A",  gpa: 4.00 },
-  { min: 81.51, letter: "A-", gpa: 3.67 },
-  { min: 77.51, letter: "B+", gpa: 3.33 },
-  { min: 73.51, letter: "B",  gpa: 3.00 },
-  { min: 69.51, letter: "B-", gpa: 2.67 },
-  { min: 65.51, letter: "C+", gpa: 2.33 },
-  { min: 61.51, letter: "C",  gpa: 2.00 },
-  { min: 57.51, letter: "C-", gpa: 1.67 },
-  { min: 53.51, letter: "D+", gpa: 1.33 },
-  { min: 49.51, letter: "D",  gpa: 1.00 },
-  { min: 0,     letter: "F",  gpa: 0.00 }
+// FAST absolute grading. This is the default; students in relatively graded
+// courses can override the cutoffs (for every course, or course by course).
+const GRADES = [
+  { letter: "A+", gpa: 4.00, cutoff: 90 },
+  { letter: "A",  gpa: 4.00, cutoff: 86 },
+  { letter: "A-", gpa: 3.67, cutoff: 82 },
+  { letter: "B+", gpa: 3.33, cutoff: 78 },
+  { letter: "B",  gpa: 3.00, cutoff: 74 },
+  { letter: "B-", gpa: 2.67, cutoff: 70 },
+  { letter: "C+", gpa: 2.33, cutoff: 66 },
+  { letter: "C",  gpa: 2.00, cutoff: 62 },
+  { letter: "C-", gpa: 1.67, cutoff: 58 },
+  { letter: "D+", gpa: 1.33, cutoff: 54 },
+  { letter: "D",  gpa: 1.00, cutoff: 50 }
 ];
+const FAIL_GRADE = { letter: "F", gpa: 0.00 };
+const OFFICIAL_CUTOFFS = GRADES.map(g => g.cutoff);
 
-function gradeFor(pct) {
-  return GRADE_BANDS.find(b => pct >= b.min) || GRADE_BANDS[GRADE_BANDS.length - 1];
+// Stored as { all: cutoffs | null, courses: { [courseCode]: cutoffs } }, where
+// cutoffs is an array parallel to GRADES.
+const SCALES_KEY = "gradeScales";
+
+function isValidCutoffs(cutoffs) {
+  return Array.isArray(cutoffs) &&
+    cutoffs.length === GRADES.length &&
+    cutoffs.every((c, i) =>
+      Number.isFinite(c) && c >= 0 && c <= 100 && (i === 0 || c <= cutoffs[i - 1]));
 }
 
-function percentageToGPA(pct) {
-  return gradeFor(pct).gpa;
+function isOfficial(cutoffs) {
+  return cutoffs.every((c, i) => c === OFFICIAL_CUTOFFS[i]);
 }
 
-function percentageToLetter(pct) {
-  return gradeFor(pct).letter;
+function normalizeScales(stored) {
+  const courses = {};
+  Object.entries(stored?.courses || {}).forEach(([code, cutoffs]) => {
+    if (isValidCutoffs(cutoffs)) courses[code] = cutoffs;
+  });
+  return { all: isValidCutoffs(stored?.all) ? stored.all : null, courses };
+}
+
+// A course's own cutoffs win, then the "all courses" ones, then the official.
+function cutoffsFor(scales, course) {
+  return scales.courses[course] || scales.all || OFFICIAL_CUTOFFS;
+}
+
+// Percentages are rounded to whole marks before grading, so a whole-number
+// cutoff of 86 is reached from 85.51. A decimal cutoff is taken literally.
+function minPercentage(cutoff) {
+  return Number.isInteger(cutoff) && cutoff > 0 ? cutoff - 0.49 : cutoff;
+}
+
+function gradeFor(pct, cutoffs) {
+  return GRADES.find((g, i) => pct >= minPercentage(cutoffs[i])) || FAIL_GRADE;
 }
 
 const DEFAULT_CREDIT = 3;
@@ -198,7 +227,7 @@ function scrapeMarks() {
 // GPA
 // ---------------------------------------------------------------------------
 
-function calculateGPA(marksData, creditsMap, nonCreditCourses) {
+function calculateGPA(marksData, creditsMap, nonCreditCourses, scales) {
   const courseResults = [];
   let totalWeightedGPA = 0;
   let totalCredits = 0;
@@ -214,7 +243,8 @@ function calculateGPA(marksData, creditsMap, nonCreditCourses) {
     }
 
     const percentage = (data.obtained / data.total) * 100;
-    const grade = gradeFor(percentage);
+    const cutoffs = cutoffsFor(scales, course);
+    const grade = gradeFor(percentage, cutoffs);
     const classAvgPct = data.classAvgTotal > 0
       ? (data.classAvg / data.classAvgTotal) * 100
       : null;
@@ -229,6 +259,7 @@ function calculateGPA(marksData, creditsMap, nonCreditCourses) {
       classAvgPct: classAvgPct !== null ? classAvgPct.toFixed(2) : null,
       gpa: grade.gpa.toFixed(2),
       letter: grade.letter,
+      customScale: !isOfficial(cutoffs),
       credits,
       nonCredit: isNonCredit
     });
@@ -342,6 +373,7 @@ function buildCourseRow(c) {
     meta.push(`Class avg ${c.classAvgPct}% (${diff >= 0 ? "+" : ""}${diff.toFixed(1)})`);
   }
   meta.push(`${c.credits} cr`);
+  if (c.customScale) meta.push("custom cutoffs");
   courseDiv.appendChild(el("div", "gpa-course-meta", meta.join(" · ")));
 
   return courseDiv;
@@ -363,6 +395,12 @@ function renderWidget(data, widgetState) {
   header.appendChild(el("span", "", "📊 Live GPA"));
 
   const actions = el("div", "gpa-header-actions");
+  const scaleBtn = el("button", "", "⚙");
+  scaleBtn.type = "button";
+  scaleBtn.id = "gpa-scale-btn";
+  scaleBtn.title = "Grade cutoffs (absolute / relative grading)";
+  actions.appendChild(scaleBtn);
+
   const minBtn = el("button", "", state.collapsed ? "▢" : "–");
   minBtn.type = "button";
   minBtn.id = "gpa-min-btn";
@@ -396,6 +434,12 @@ function renderWidget(data, widgetState) {
 
   widget.appendChild(body);
 
+  // A re-render (e.g. credit hours arriving) must not discard an open editor.
+  if (scaleEditor) {
+    body.style.display = "none";
+    widget.appendChild(scaleEditor);
+  }
+
   if (isNew && state.left !== null && state.top !== null) {
     widget.style.left = `${state.left}px`;
     widget.style.top = `${state.top}px`;
@@ -415,7 +459,26 @@ function renderWidget(data, widgetState) {
     showReopenChip();
   });
 
+  scaleBtn.addEventListener("click", () => {
+    if (scaleEditor) {
+      closeScaleEditor();
+      return;
+    }
+    scaleEditor = buildScaleEditor();
+    body.style.display = "none";
+    minBtn.textContent = "–";
+    minBtn.title = "Minimize";
+    widget.appendChild(scaleEditor);
+    clampWidgetIntoView(widget);
+  });
+
   minBtn.addEventListener("click", () => {
+    // Minimizing while editing cutoffs discards the unsaved edit.
+    if (scaleEditor) {
+      scaleEditor.remove();
+      scaleEditor = null;
+      body.style.display = "";
+    }
     const nowCollapsed = body.style.display !== "none";
     body.style.display = nowCollapsed ? "none" : "";
     minBtn.textContent = nowCollapsed ? "▢" : "–";
@@ -424,6 +487,157 @@ function renderWidget(data, widgetState) {
   });
 
   if (isNew) initWidgetDrag(widget);
+}
+
+// ---------------------------------------------------------------------------
+// Grade cutoff editor (opened with the widget's gear button)
+// ---------------------------------------------------------------------------
+
+let scaleEditor = null; // the open editor's element, if any
+let lastInputs = null;  // what the last run() calculated from
+
+function closeScaleEditor() {
+  scaleEditor?.remove();
+  scaleEditor = null;
+  run();
+}
+
+function buildScaleEditor() {
+  const { marks, creditsMap, nonCreditCourses, scales } = lastInputs;
+  const editor = el("div", "gpa-scale-editor");
+
+  const scope = el("select", "gpa-scale-scope");
+  scope.setAttribute("aria-label", "Courses these cutoffs apply to");
+  const addOption = (value, label) => {
+    const option = el("option", "", label);
+    option.value = value;
+    scope.appendChild(option);
+  };
+  addOption("", "All courses");
+  Object.keys(marks).forEach(code =>
+    addOption(code, scales.courses[code] ? `${code} (own cutoffs)` : `${code} only`));
+
+  const linkLabel = el("label", "gpa-scale-link");
+  const link = el("input");
+  link.type = "checkbox";
+  link.checked = true;
+  linkLabel.appendChild(link);
+  linkLabel.appendChild(document.createTextNode(" Move all grades together"));
+
+  const grid = el("div", "gpa-scale-grid");
+  const inputs = GRADES.map((g, i) => {
+    const label = el("label", "gpa-scale-item");
+    label.appendChild(el("span", "gpa-scale-letter", g.letter));
+    const input = el("input");
+    input.type = "number";
+    input.min = "0";
+    input.max = "100";
+    input.step = "any";
+    input.addEventListener("change", () => onEdit(i));
+    label.appendChild(input);
+    grid.appendChild(label);
+    return input;
+  });
+
+  const preview = el("div", "gpa-scale-preview");
+  const error = el("div", "gpa-scale-error");
+  error.setAttribute("role", "alert");
+
+  const buttons = el("div", "gpa-scale-buttons");
+  const button = (text, className, onClick) => {
+    const b = el("button", className, text);
+    b.type = "button";
+    b.addEventListener("click", onClick);
+    buttons.appendChild(b);
+    return b;
+  };
+  const saveBtn = button("Save", "gpa-scale-save", save);
+  const resetBtn = button("", "", reset);
+  button("Cancel", "", closeScaleEditor);
+
+  // Unclamped, so shifting far up and back down keeps the original spacing.
+  let draft = [];
+  const clamp = v => Math.min(100, Math.max(0, Math.round(v * 100) / 100));
+
+  function load() {
+    draft = [...cutoffsFor(scales, scope.value)];
+    resetBtn.textContent = scope.value && scales.all ? "Use all-courses cutoffs" : "Reset to official";
+    refresh();
+  }
+
+  function refresh() {
+    inputs.forEach((input, i) => { input.value = Number.isFinite(draft[i]) ? clamp(draft[i]) : ""; });
+
+    const cutoffs = draft.map(clamp);
+    const bad = cutoffs.findIndex((c, i) => !Number.isFinite(c) || (i > 0 && c > cutoffs[i - 1]));
+    inputs.forEach((input, i) => input.classList.toggle("gpa-scale-invalid", i === bad));
+    saveBtn.disabled = bad !== -1;
+    preview.textContent = "";
+    error.textContent = "";
+    if (bad !== -1) {
+      error.textContent = Number.isFinite(cutoffs[bad])
+        ? `${GRADES[bad].letter} can't be higher than ${GRADES[bad - 1].letter}.`
+        : `Enter a cutoff for ${GRADES[bad].letter}.`;
+      return;
+    }
+
+    const calc = s => calculateGPA(marks, creditsMap, nonCreditCourses, s);
+    const before = calc(scales);
+    const after = calc(withCutoffs(cutoffs));
+    const parts = [];
+    const find = r => r.courseResults.find(c => c.course === scope.value && !c.noMarks);
+    if (find(after)) {
+      parts.push(`${scope.value} ${find(after).percentage}%: ${find(before).letter} → ${find(after).letter}`);
+    }
+    parts.push(`SGPA: ${before.semesterGPA} → ${after.semesterGPA}`);
+    preview.textContent = parts.join(" · ");
+  }
+
+  function onEdit(i) {
+    const value = inputs[i].value.trim() === "" ? NaN : clamp(Number(inputs[i].value));
+    if (link.checked && Number.isFinite(value) && Number.isFinite(draft[i])) {
+      const delta = value - clamp(draft[i]);
+      draft = draft.map(d => d + delta);
+    }
+    draft[i] = value;
+    refresh();
+  }
+
+  // The saved scales with this scope's cutoffs replaced (null removes them).
+  function withCutoffs(cutoffs) {
+    if (!scope.value) {
+      return { ...scales, all: cutoffs && !isOfficial(cutoffs) ? cutoffs : null };
+    }
+    const courses = { ...scales.courses };
+    if (cutoffs) courses[scope.value] = cutoffs;
+    else delete courses[scope.value];
+    return { ...scales, courses };
+  }
+
+  function store(newScales) {
+    chrome.storage.local.set({ [SCALES_KEY]: newScales }, closeScaleEditor);
+  }
+
+  function save() {
+    const cutoffs = draft.map(clamp);
+    if (isValidCutoffs(cutoffs)) store(withCutoffs(cutoffs));
+  }
+
+  function reset() {
+    store(withCutoffs(null));
+  }
+
+  scope.addEventListener("change", load);
+
+  editor.appendChild(el("div", "gpa-scale-title", "Grade cutoffs (minimum %)"));
+  editor.appendChild(scope);
+  editor.appendChild(linkLabel);
+  editor.appendChild(grid);
+  editor.appendChild(preview);
+  editor.appendChild(error);
+  editor.appendChild(buttons);
+  load();
+  return editor;
 }
 
 // Drag listeners are attached once to the widget (delegated to whatever
@@ -639,12 +853,16 @@ function injectGrandTotals(data) {
 // ---------------------------------------------------------------------------
 
 function run() {
-  chrome.storage.local.get(["savedCourseCredits", "nonCreditCourses", WIDGET_STATE_KEY], (storage) => {
+  chrome.storage.local.get(["savedCourseCredits", "nonCreditCourses", SCALES_KEY, WIDGET_STATE_KEY], (storage) => {
     const creditsMap = storage.savedCourseCredits || {};
     const nonCreditCourses = storage.nonCreditCourses || [];
     const widgetState = storage[WIDGET_STATE_KEY] || DEFAULT_WIDGET_STATE;
 
-    const result = calculateGPA(scrapeMarks(), creditsMap, nonCreditCourses);
+    const scales = normalizeScales(storage[SCALES_KEY]);
+    const marks = scrapeMarks();
+    lastInputs = { marks, creditsMap, nonCreditCourses, scales };
+
+    const result = calculateGPA(marks, creditsMap, nonCreditCourses, scales);
 
     renderWidget(result, widgetState);
     injectSectionAverages();

@@ -152,6 +152,110 @@
   margin-top: 6px;
 }
 
+/* Grade cutoff editor */
+.gpa-scale-editor {
+  padding: 10px 12px 12px;
+  color: #1c1f24;
+}
+
+.gpa-scale-title {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.gpa-scale-scope {
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid #d0d5db;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+.gpa-scale-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  cursor: pointer;
+}
+
+.gpa-scale-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px 10px;
+}
+
+.gpa-scale-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+}
+
+.gpa-scale-letter {
+  width: 20px;
+  flex: none;
+  font-weight: 600;
+}
+
+.gpa-scale-item input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid #d0d5db;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+.gpa-scale-item input.gpa-scale-invalid {
+  border-color: #c62828;
+}
+
+.gpa-scale-preview {
+  margin-top: 8px;
+  color: #616a76;
+  font-size: 12px;
+}
+
+.gpa-scale-error {
+  margin-top: 4px;
+  color: #c62828;
+  font-size: 12px;
+}
+
+.gpa-scale-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.gpa-scale-buttons button {
+  padding: 5px 10px;
+  border: 1px solid #d0d5db;
+  border-radius: 6px;
+  background: #f7f8fa;
+  color: #1c1f24;
+  font: inherit;
+  cursor: pointer;
+}
+
+.gpa-scale-buttons .gpa-scale-save {
+  border-color: #1a73e8;
+  background: #1a73e8;
+  color: #fff;
+}
+
+.gpa-scale-buttons button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* Badge appended to each course heading */
 .live-gpa-pill {
   color: #1a73e8;

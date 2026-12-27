@@ -28,10 +28,14 @@ document.addEventListener("DOMContentLoaded", () => {
         row.appendChild(el("span", "course-stats muted", "No marks yet"));
       } else {
         const tag = c.nonCredit ? " · NC" : "";
-        row.appendChild(el("span", "course-stats", `${c.percentage}% · ${c.letter} · ${c.gpa}${tag}`));
+        row.appendChild(el("span", "course-stats", `${c.percentage}% · ${c.letter} · ${c.gpa}${tag}${c.customScale ? " *" : ""}`));
       }
       container.appendChild(row);
     });
+
+    if ((result.courseResults || []).some(c => c.customScale)) {
+      container.appendChild(el("div", "updated", "* custom grade cutoffs"));
+    }
 
     if (data.lastUpdated) {
       const when = new Date(data.lastUpdated);
